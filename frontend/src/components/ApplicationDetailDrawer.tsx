@@ -56,13 +56,23 @@ export function ApplicationDetailDrawer({
     };
   }, []);
 
+  // Play the exit animation, then hand off to the parent (which unmounts us).
+  const [closing, setClosing] = useState(false);
+  const afterClose = useRef(onClose);
+  const requestClose = (after: () => void = onClose) => {
+    // Reduced motion disables the animation, so animationend would never fire.
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return after();
+    afterClose.current = after;
+    setClosing(true);
+  };
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") requestClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  });
 
   const handleSave = async (event: FormEvent) => {
     event.preventDefault();
@@ -80,7 +90,7 @@ export function ApplicationDetailDrawer({
           interview_deadline: deadline || null,
         }),
       });
-      onSaved();
+      requestClose(onSaved);
     } catch {
       setError("Couldn't save changes. Try again.");
     } finally {
@@ -97,7 +107,7 @@ export function ApplicationDetailDrawer({
     setError(null);
     try {
       await api.deleteApplication(application.id);
-      onDeleted();
+      requestClose(onDeleted);
     } catch {
       setError("Couldn't delete this application. Try again.");
       setConfirmingDelete(false);
@@ -108,17 +118,24 @@ export function ApplicationDetailDrawer({
 
   return (
     <>
-      <div className="drawer-scrim" onClick={onClose} aria-hidden="true" />
+      <div
+        className={`drawer-scrim${closing ? " is-closing" : ""}`}
+        onClick={() => requestClose()}
+        aria-hidden="true"
+      />
       <form
-        className="drawer"
+        className={`drawer${closing ? " is-closing" : ""}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby="drawer-title"
         onSubmit={handleSave}
+        onAnimationEnd={(e) => {
+          if (closing && e.target === e.currentTarget) afterClose.current();
+        }}
       >
         <div className="drawer__header">
           <h2 id="drawer-title">Edit application</h2>
-          <button type="button" className="btn btn--ghost" onClick={onClose}>
+          <button type="button" className="btn btn--ghost" onClick={() => requestClose()}>
             Close
           </button>
         </div>

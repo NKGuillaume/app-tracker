@@ -414,17 +414,83 @@ a:hover {
   color: var(--status-unknown-fg);
 }
 
-/* Week separators shown when the table is sorted by a date column. */
+/* Week separators shown when the table is sorted by a date column. Kept quiet
+   (sentence case, no fill) so they don't compete with the column headers. */
 .app-table .week-row th {
-  padding: 0.4rem 1rem;
+  padding: 1rem 1rem 0.35rem;
   border-bottom: 1px solid var(--border);
   text-align: left;
-  background: var(--bg);
-  color: var(--text-muted);
-  font-size: 0.75rem;
+  color: var(--text-secondary);
+  font-size: 0.8rem;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+/* Status filter tabs with per-status counts; doubles as a pipeline summary. */
+.status-tabs {
+  display: flex;
+  gap: 0.35rem;
+  margin-top: 1rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.status-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.55rem 0.4rem 0.8rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.status-tab:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.status-tab[aria-pressed="true"] {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.06);
+}
+
+.status-tab__count {
+  min-width: 1.6rem;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  background: var(--surface-hover);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.status-tab--applied .status-tab__count {
+  background: var(--status-applied-bg);
+  color: var(--status-applied-fg);
+}
+.status-tab--interview .status-tab__count {
+  background: var(--status-interview-bg);
+  color: var(--status-interview-fg);
+}
+.status-tab--offer .status-tab__count {
+  background: var(--status-offer-bg);
+  color: var(--status-offer-fg);
+}
+.status-tab--rejected .status-tab__count {
+  background: var(--status-rejected-bg);
+  color: var(--status-rejected-fg);
 }
 
 
@@ -574,6 +640,28 @@ a:hover {
   }
 }
 
+/* Exit mirrors the entrance, a little faster so closing feels responsive. */
+.drawer.is-closing {
+  animation: slide-out 0.18s var(--ease-out) forwards;
+}
+
+.drawer-scrim.is-closing {
+  animation: fade-out 0.18s ease forwards;
+}
+
+@keyframes slide-out {
+  to {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
 /* --------------------------- login / full-page ---------------------------- */
 
 .center-screen {
@@ -599,7 +687,7 @@ a:hover {
   font-size: clamp(2rem, 4vw, 2.9rem);
   line-height: 1.1;
   letter-spacing: -0.025em;
-  max-width: 16ch;
+  max-width: 20ch;
 }
 
 .login__copy > p {
@@ -793,7 +881,8 @@ a.btn:hover {
   }
 
   .btn,
-  .data-row {
+  .data-row,
+  .status-tab {
     transition: none;
   }
 }

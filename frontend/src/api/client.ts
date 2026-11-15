@@ -140,6 +140,7 @@ export const api = {
   me: () => request<User>("/auth/me"),
   logout: () => request<void>("/auth/logout", { method: "POST" }),
 
+  applicationStats: () => request<Partial<Record<ApplicationStatus, number>>>("/applications/stats"),
   listApplications: (params: ListApplicationsParams) =>
     request<PaginatedApplications>(`/applications${toQueryString(params)}`),
   updateApplication: (id: string, patch: ApplicationUpdate) =>

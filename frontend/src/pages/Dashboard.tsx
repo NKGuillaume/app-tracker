@@ -7,8 +7,7 @@ import { ApplicationsTable } from "../components/ApplicationsTable";
 import { SyncButton } from "../components/SyncButton";
 import { capitalize } from "../format";
 
-const STATUS_FILTER_OPTIONS: (ApplicationStatus | "")[] = [
-  "",
+const STATUS_FILTER_OPTIONS: ApplicationStatus[] = [
   "applied",
   "interview",
   "offer",
@@ -16,6 +15,8 @@ const STATUS_FILTER_OPTIONS: (ApplicationStatus | "")[] = [
   "withdrawn",
   "unknown",
 ];
+// Always shown; the rest appear only when they have entries, to keep the row short.
+const CORE_STATUSES: ApplicationStatus[] = ["applied", "interview", "offer", "rejected"];
 
 const PAGE_SIZE = 25;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -79,6 +80,26 @@ export function Dashboard({ user, onLoggedOut }: DashboardProps) {
     fetchApplications();
   }, [fetchApplications]);
 
+  const [stats, setStats] = useState<Partial<Record<ApplicationStatus, number>>>({});
+  const fetchStats = useCallback(() => {
+    api.applicationStats().then(setStats).catch(() => undefined);
+  }, []);
+  useEffect(fetchStats, [fetchStats]);
+
+  // After a sync, save or delete, both the list and the per-status counts change.
+  const refreshAll = () => {
+    fetchApplications();
+    fetchStats();
+  };
+  const totalCount = Object.values(stats).reduce((sum, n) => sum + (n ?? 0), 0);
+  const visibleStatuses = STATUS_FILTER_OPTIONS.filter(
+    (s) => CORE_STATUSES.includes(s) || (stats[s] ?? 0) > 0 || s === statusFilter,
+  );
+  const selectStatus = (value: ApplicationStatus | "") => {
+    setPage(1);
+    setStatusFilter(value);
+  };
+
   const hasFilters = search !== "" || statusFilter !== "";
 
   const clearFilters = () => {
@@ -102,23 +123,25 @@ export function Dashboard({ user, onLoggedOut }: DashboardProps) {
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
           />
-          <select
-            className="select"
-            aria-label="Filter by status"
-            value={statusFilter}
-            onChange={(e) => {
-              setPage(1);
-              setStatusFilter(e.target.value as ApplicationStatus | "");
-            }}
-          >
-            {STATUS_FILTER_OPTIONS.map((option) => (
-              <option key={option} value={option}>
-                {option === "" ? "All statuses" : capitalize(option)}
-              </option>
-            ))}
-          </select>
         </div>
-        <SyncButton onSyncComplete={fetchApplications} />
+        <SyncButton onSyncComplete={refreshAll} />
+      </div>
+
+      <div className="status-tabs" role="group" aria-label="Filter by status">
+        {(["", ...visibleStatuses] as const).map((option) => (
+          <button
+            key={option || "all"}
+            type="button"
+            className={`status-tab${option ? ` status-tab--${option}` : ""}`}
+            aria-pressed={statusFilter === option}
+            onClick={() => selectStatus(option)}
+          >
+            {option === "" ? "All" : capitalize(option)}
+            <span className="status-tab__count">
+              {option === "" ? totalCount : (stats[option] ?? 0)}
+            </span>
+          </button>
+        ))}
       </div>
 
       {loadError ? (
@@ -156,11 +179,11 @@ export function Dashboard({ user, onLoggedOut }: DashboardProps) {
           onClose={() => setSelected(null)}
           onSaved={() => {
             setSelected(null);
-            fetchApplications();
+            refreshAll();
           }}
           onDeleted={() => {
             setSelected(null);
-            fetchApplications();
+            refreshAll();
           }}
         />
       )}

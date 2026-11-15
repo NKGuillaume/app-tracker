@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -59,6 +60,16 @@ async def list_applications(
 
     result = q.execute()
     return PaginatedApplications(items=result.data, total=result.count or 0, page=page, page_size=page_size)
+
+
+# Declared before /{application_id} so "stats" isn't parsed as an id.
+@router.get("/stats")
+async def application_stats(current_user: dict = Depends(get_current_user)) -> dict[str, int]:
+    db = get_db()
+    # shortcut: PostgREST caps a select at 1000 rows by default, so counts undercount
+    # past 1000 applications; switch to a SQL group-by RPC if that ever happens.
+    result = db.table("applications").select("status").eq("user_id", current_user["id"]).execute()
+    return dict(Counter(row["status"] for row in result.data or []))
 
 
 @router.get("/{application_id}", response_model=ApplicationOut)
