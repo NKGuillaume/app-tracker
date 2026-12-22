@@ -145,3 +145,38 @@ def test_overlapping_sync_is_refused_and_the_lock_is_released(monkeypatch):
     finish.set()
     first.join()
     sync_pipeline.run_manual_sync(USER)
+
+
+def _count_reads(monkeypatch):
+    reads, load = [], sync_pipeline._load_applications
+    monkeypatch.setattr(
+        sync_pipeline, "_load_applications", lambda *a: reads.append(1) or load(*a)
+    )
+    return reads
+
+
+def test_applications_are_not_reloaded_for_every_email(inbox, monkeypatch):
+    reads = _count_reads(monkeypatch)
+    names = ["Globex", "Initech", "Hooli", "Umbrella", "Stark"]
+    inbox(*[(n, "2026-11-01", {"status": "applied", "company": n}) for n in names])
+    assert len(reads) == 2  # once to apply the emails, once to merge duplicates
+
+
+@pytest.mark.parametrize("change", ["edited", "deleted"])
+def test_a_change_made_while_a_sync_runs_is_respected(inbox, db, monkeypatch, change):
+    inbox(("m1", "2026-11-01", {"status": "applied"}))
+    load, table = sync_pipeline._load_applications, db.tables["applications"]
+    calls = []
+
+    def load_then_user_acts(*args):
+        rows = load(*args)
+        if not calls:
+            table[0].update(manually_edited=True, job_title="Mine") if change == "edited" else table.clear()
+        calls.append(1)
+        return rows
+
+    monkeypatch.setattr(sync_pipeline, "_load_applications", load_then_user_acts)
+    inbox(("m2", "2026-11-02", {"status": "interview"}))
+    [row] = table
+    expected = ("Mine", "applied") if change == "edited" else (None, "interview")
+    assert (row["job_title"], row["status"]) == expected

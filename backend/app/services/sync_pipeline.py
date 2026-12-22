@@ -55,7 +55,7 @@ def _mark_processed(
 
 
 _ROW_FIELDS = (
-    "id, company, job_title, status, manually_edited, application_date, updated_at, "
+    "id, gmail_thread_id, company, job_title, status, manually_edited, application_date, updated_at, "
     "interview_type, assessment_platform, interview_deadline, team"
 )
 
@@ -91,11 +91,22 @@ def _has_conflict(rows: list[dict]) -> bool:
     return any(not _rows_match(a, b) for i, a in enumerate(rows) for b in rows[i + 1:])
 
 
+def _load_applications(db: Any, user_id: str) -> list[dict]:
+    result = (
+        db.table("applications")
+        .select(_ROW_FIELDS)
+        .eq("user_id", user_id)
+        .order("updated_at", desc=True)
+        .execute()
+    )
+    return (result.data or []) if result else []
+
+
 def _find_existing_application(
-    db: Any, user_id: str, thread_id: str, company: str | None, job_title: str | None,
+    rows: list[dict], thread_id: str, company: str | None, job_title: str | None,
     status: str | None = None,
 ) -> dict | None:
-    """Match an incoming email to an existing application row.
+    """Match an incoming email to one of the user's application rows.
 
     1. Same Gmail thread.
     2. Same company and role, compared after normalizing (see services/matching):
@@ -107,29 +118,16 @@ def _find_existing_application(
        ask the AI to pick among the candidates ("OKC Thunder" vs "Oklahoma City
        Thunder"). The answer is validated against the candidate list.
     """
-    result = (
-        db.table("applications")
-        .select(_ROW_FIELDS)
-        .eq("user_id", user_id)
-        .eq("gmail_thread_id", thread_id)
-        .maybe_single()
-        .execute()
-    )
-    if result and result.data:
-        return result.data
+    same_thread = next((r for r in rows if r["gmail_thread_id"] == thread_id), None)
+    if same_thread:
+        return same_thread
 
     # Never merge on an unidentified company -- that would lump unrelated rows.
     if not is_known_company(company):
         return None
 
-    result = (
-        db.table("applications")
-        .select(_ROW_FIELDS)
-        .eq("user_id", user_id)
-        .order("updated_at", desc=True)
-        .execute()
-    )
-    rows = (result.data or []) if result else []
+    # Rows change during a sync, so put the most recently updated first again.
+    rows = sorted(rows, key=lambda r: r.get("updated_at") or "", reverse=True)
     incoming = {"company": company, "job_title": job_title}
 
     matches = [r for r in rows if _rows_match(incoming, r)]
@@ -177,10 +175,42 @@ def _interview_fields(extraction: Any) -> dict:
     return {k: v for k, v in fields.items() if v is not None}
 
 
-def _upsert_application(db: Any, user_id: str, message_summary: dict, extraction: Any) -> tuple[str, bool]:
+class _RowChangedError(Exception):
+    """The user edited or deleted a row after the sync loaded it."""
+
+
+def _update_cached(db: Any, row: dict, patch: dict) -> None:
+    """Write `patch` and mirror it onto the cached row, but only if the row still exists
+    and the user hasn't edited it since it was loaded."""
+    result = (
+        db.table("applications")
+        .update(patch)
+        .eq("id", row["id"])
+        .eq("manually_edited", bool(row.get("manually_edited")))
+        .execute()
+    )
+    if not result.data:
+        raise _RowChangedError
+    row.update(patch)
+
+
+def _upsert_application(
+    db: Any, user_id: str, rows: list[dict], message_summary: dict, extraction: Any
+) -> tuple[str, bool]:
+    """`rows` is the sync's cached copy of the user's applications, kept current here."""
+    try:
+        return _apply_email(db, user_id, rows, message_summary, extraction)
+    except _RowChangedError:
+        rows[:] = _load_applications(db, user_id)
+        return _apply_email(db, user_id, rows, message_summary, extraction)
+
+
+def _apply_email(
+    db: Any, user_id: str, rows: list[dict], message_summary: dict, extraction: Any
+) -> tuple[str, bool]:
     thread_id = message_summary["thread_id"]
     existing = _find_existing_application(
-        db, user_id, thread_id, extraction.company, extraction.job_title, extraction.status
+        rows, thread_id, extraction.company, extraction.job_title, extraction.status
     )
 
     email_date = message_summary["sent_date"]
@@ -220,9 +250,7 @@ def _upsert_application(db: Any, user_id: str, message_summary: dict, extraction
                 and extraction.status in OUTCOME_STATUSES
                 and extraction.status != existing.get("status")
             ):
-                db.table("applications").update(
-                    {"status": extraction.status, "updated_at": now}
-                ).eq("id", application_id).execute()
+                _update_cached(db, existing, {"status": extraction.status, "updated_at": now})
             return application_id, False
 
         if not advances:
@@ -237,9 +265,7 @@ def _upsert_application(db: Any, user_id: str, message_summary: dict, extraction
             ):
                 patch["application_date"] = application_date
             if patch:
-                db.table("applications").update({**patch, "updated_at": now}).eq(
-                    "id", application_id
-                ).execute()
+                _update_cached(db, existing, {**patch, "updated_at": now})
             return application_id, False
 
         update_row = {**row, "updated_at": now}
@@ -264,12 +290,13 @@ def _upsert_application(db: Any, user_id: str, message_summary: dict, extraction
                 interview_prep_generated_at=None,
             )
         update_row.update(interview)
-        db.table("applications").update(update_row).eq("id", application_id).execute()
+        _update_cached(db, existing, update_row)
         return application_id, False
 
     row.update(_interview_fields(extraction))
-    inserted = db.table("applications").insert(row).execute()
-    return inserted.data[0]["id"], True
+    inserted = db.table("applications").insert(row).execute().data[0]
+    rows.append(inserted)
+    return inserted["id"], True
 
 
 _DONATED_FIELDS = ("job_title", "interview_type", "assessment_platform", "interview_deadline", "team")
@@ -291,14 +318,7 @@ def _merge_duplicate_applications(db: Any, user_id: str) -> int:
     Donors' processed_emails links are re-pointed before deletion.
     Returns the number of rows removed.
     """
-    result = (
-        db.table("applications")
-        .select(_ROW_FIELDS)
-        .eq("user_id", user_id)
-        .order("updated_at", desc=True)
-        .execute()
-    )
-    rows = (result.data or []) if result else []
+    rows = _load_applications(db, user_id)
     # Stable sort: manual edits float to the front, updated_at desc preserved within.
     rows.sort(key=lambda r: not r.get("manually_edited"))
     rows = [r for r in rows if is_known_company(r.get("company"))]
@@ -364,8 +384,9 @@ def _merge_duplicate_applications(db: Any, user_id: str) -> int:
 
 
 # OpenAI calls are network-bound, so a small thread pool overlaps them. Kept
-# modest to stay clear of per-minute rate limits.
-LLM_CONCURRENCY = 8
+# modest to stay clear of per-minute rate limits; the client retries those on its own, and
+# an email that still fails is picked up by the next sync.
+LLM_CONCURRENCY = 16
 _DB_IN_CHUNK = 100
 
 
@@ -476,6 +497,8 @@ def _process_message_ids(
         extractions = list(pool.map(_safe_extract, candidates))  # map keeps input order
     stats["llm_calls"] = len(candidates)
 
+    # Loaded once, after the slow network work, instead of once per email.
+    applications = _load_applications(db, user_id) if persist else []
     rejected: list[str] = []
     for summary, extraction in zip(candidates, extractions):
         if extraction is None:
@@ -491,7 +514,7 @@ def _process_message_ids(
         if not persist:
             continue
 
-        application_id, was_new = _upsert_application(db, user_id, summary, extraction)
+        application_id, was_new = _upsert_application(db, user_id, applications, summary, extraction)
         _mark_processed(db, user_id, summary["id"], "job_application", application_id)
 
         if was_new:

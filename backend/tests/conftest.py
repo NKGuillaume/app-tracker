@@ -72,7 +72,8 @@ class FakeQuery:
 
     def execute(self):
         if self._action == "insert":
-            row = {"id": f"row-{len(self._rows) + 1}", "updated_at": "2026-01-01", **self._payload}
+            defaults = {"id": f"row-{len(self._rows) + 1}", "updated_at": "2026-01-01"}
+            row = {**defaults, "manually_edited": False, **self._payload}
             self._rows.append(row)
             return SimpleNamespace(data=[dict(row)])
         if self._action == "upsert":
