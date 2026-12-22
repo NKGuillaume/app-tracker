@@ -56,7 +56,7 @@ create table if not exists sync_state (
 );
 
 -- processed_emails: idempotency guard so the same Gmail message is never
--- re-processed (and never re-billed to Claude) twice.
+-- re-processed (and never re-billed to OpenAI) twice.
 create table if not exists processed_emails (
   user_id uuid not null references users(id) on delete cascade,
   gmail_message_id text not null,

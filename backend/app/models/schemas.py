@@ -1,7 +1,7 @@
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, StringConstraints, field_validator
 
 from app.models.extraction import InterviewType
 
@@ -36,7 +36,7 @@ class ApplicationOut(BaseModel):
 
 
 class ApplicationUpdate(BaseModel):
-    company: str | None = None
+    company: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None = None
     job_title: str | None = None
     application_date: date | None = None
     status: ApplicationStatus | None = None
@@ -44,6 +44,14 @@ class ApplicationUpdate(BaseModel):
     assessment_platform: str | None = None
     interview_deadline: date | None = None
     team: str | None = None
+
+    @field_validator("company", "status")
+    @classmethod
+    def not_null(cls, value: str | None) -> str:
+        # Fields may be omitted, but these two columns can't be cleared.
+        if value is None:
+            raise ValueError("cannot be null")
+        return value
 
 
 class PaginatedApplications(BaseModel):

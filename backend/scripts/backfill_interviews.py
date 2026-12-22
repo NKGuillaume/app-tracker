@@ -12,7 +12,7 @@ from app.db import get_db
 from app.services import gmail_client
 from app.services.crypto import decrypt_token
 from app.services.email_extraction import classify_and_extract
-from app.services.sync_pipeline import _interview_fields, _internal_date_to_iso
+from app.services.sync_pipeline import _interview_fields
 from scripts.common import load_user
 
 
@@ -47,7 +47,7 @@ def main() -> None:
             return None
         return classify_and_extract(
             email["subject"], email["sender"], email["body_text"],
-            _internal_date_to_iso(email.get("internal_date")),
+            email["sent_date"],
         )
 
     with ThreadPoolExecutor(max_workers=8) as pool:

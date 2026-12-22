@@ -16,7 +16,7 @@ export function AuthCallback() {
 
   return (
     <div className="center-screen">
-      <p className="status-text">Signing you in...</p>
+      <p className="status-text">Signing you in…</p>
     </div>
   );
 }

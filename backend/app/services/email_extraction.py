@@ -68,7 +68,7 @@ otherwise):
 
 
 @lru_cache
-def _client() -> OpenAI:
+def openai_client() -> OpenAI:
     return OpenAI(api_key=settings.openai_api_key)
 
 
@@ -79,7 +79,7 @@ def classify_and_extract(
     sent_line = f"Sent: {sent_date}\n" if sent_date else ""
     user_content = f"Subject: {subject}\nFrom: {sender}\n{sent_line}\n{body_text}"
 
-    completion = _client().chat.completions.parse(
+    completion = openai_client().chat.completions.parse(
         model=MODEL,
         messages=[
             {"role": "system", "content": EXTRACTION_SYSTEM_PROMPT},
@@ -126,7 +126,7 @@ def match_application(
         f"- id={c['id']} | company={c.get('company')} | role={c.get('job_title') or 'unknown'}"
         for c in candidates
     )
-    completion = _client().chat.completions.parse(
+    completion = openai_client().chat.completions.parse(
         model=MODEL,
         messages=[
             {"role": "system", "content": MATCH_SYSTEM_PROMPT},

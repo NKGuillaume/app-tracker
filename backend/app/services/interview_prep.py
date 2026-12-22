@@ -10,7 +10,7 @@ from datetime import date
 from pydantic import BaseModel
 
 from app.models.extraction import InterviewType
-from app.services.email_extraction import MODEL, _client
+from app.services.email_extraction import MODEL, openai_client
 
 PREP_SYSTEM_PROMPT = """\
 You help a job seeker prepare for one specific interview step. You get the
@@ -79,7 +79,7 @@ def generate_interview_prep(application: dict, email: dict | None) -> InterviewP
     else:
         email_text = f"(Full email unavailable. Snippet: {application.get('raw_snippet') or 'none'})"
 
-    completion = _client().chat.completions.parse(
+    completion = openai_client().chat.completions.parse(
         model=MODEL,
         messages=[
             {"role": "system", "content": PREP_SYSTEM_PROMPT},

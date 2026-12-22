@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { SyncResult } from "../api/client";
-import { api } from "../api/client";
+import { api, errorMessage } from "../api/client";
+import { formatDateTime } from "../format";
 
 interface SyncButtonProps {
   onSyncComplete: () => void;
@@ -11,7 +12,8 @@ function summarize(result: SyncResult): string {
   if (result.new_applications) parts.push(`${result.new_applications} new`);
   if (result.updated_applications) parts.push(`${result.updated_applications} updated`);
   if (result.rejections) parts.push(`${result.rejections} rejected`);
-  return parts.length ? `Sync done: ${parts.join(", ")}` : "Sync done: nothing new";
+  const summary = parts.length ? `Sync done: ${parts.join(", ")}` : "Sync done: nothing new";
+  return result.deferred ? `${summary}. ${result.deferred} emails left, sync again` : summary;
 }
 
 export function SyncButton({ onSyncComplete }: SyncButtonProps) {
@@ -37,8 +39,8 @@ export function SyncButton({ onSyncComplete }: SyncButtonProps) {
       const status = await api.syncStatus().catch(() => null);
       if (status) setLastSyncedAt(status.last_manual_sync_at);
       onSyncComplete();
-    } catch {
-      setError("Sync failed. Try again in a moment.");
+    } catch (err) {
+      setError(errorMessage(err, "Sync failed. Try again in a moment."));
     } finally {
       setSyncing(false);
     }
@@ -53,7 +55,7 @@ export function SyncButton({ onSyncComplete }: SyncButtonProps) {
     note = <span className="sync-note">{result}</span>;
   } else if (lastSyncedAt) {
     note = (
-      <span className="sync-note">Last synced {new Date(lastSyncedAt).toLocaleString()}</span>
+      <span className="sync-note">Last synced {formatDateTime(lastSyncedAt)}</span>
     );
   }
 
@@ -63,7 +65,7 @@ export function SyncButton({ onSyncComplete }: SyncButtonProps) {
         {note}
       </span>
       <button type="button" className="btn btn--primary" onClick={handleSync} disabled={syncing}>
-        {syncing ? "Syncing..." : "Sync now"}
+        {syncing ? "Syncing…" : "Sync now"}
       </button>
     </div>
   );

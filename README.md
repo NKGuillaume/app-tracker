@@ -7,7 +7,19 @@ structured data with OpenAI, and stores it in Supabase for a searchable dashboar
 
 - `backend/` — FastAPI service (auth, Gmail sync, email extraction, applications API)
 - `frontend/` — React + Vite dashboard
-- `supabase/schema.sql` — database schema (run once against your Supabase project)
+- `supabase/schema.sql` — full database schema for a new Supabase project
+- `supabase/migrations/` — changes to apply to a project created from an older schema
+
+## How a sync works
+
+1. Gmail is searched for likely application emails from the last 90 days.
+2. Emails already processed are skipped; up to 300 new ones are downloaded, newest first.
+   Anything over that waits for the next sync.
+3. A keyword and sender filter (`services/heuristics.py`) drops job alerts at no cost.
+4. OpenAI classifies the rest and extracts company, role, status and interview details.
+5. Each result is matched to an existing application (`services/matching.py`) or saved as
+   a new one. A status only moves forward, and your manual edits are kept unless a final
+   outcome arrives.
 
 ## External setup (do this first)
 
@@ -60,3 +72,14 @@ npm run dev
 The frontend expects the backend at `VITE_API_BASE_URL` (defaults to
 `http://localhost:8000`) and the backend expects the frontend origin in
 `FRONTEND_ORIGIN` for CORS + post-login redirect (defaults to `http://localhost:5173`).
+
+Requires Python 3.11+ and Node 22.12+.
+
+## Checks
+
+The backend tests use fakes and never touch your real accounts.
+
+```
+cd backend && pip install -e ".[dev]" && pytest
+cd frontend && npm test && npm run lint && npm run build
+```

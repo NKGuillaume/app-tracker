@@ -9,6 +9,22 @@ export class ApiError extends Error {
   }
 }
 
+/* Fired when the server rejects the session mid-use, so the app can return to
+   the login page instead of showing a generic failure. */
+export const SESSION_EXPIRED_EVENT = "session-expired";
+
+/* The backend writes `detail` for people to read, except on 422s (where it is a
+   list of validation errors) and 5xxs from a proxy (not JSON at all). */
+async function errorDetail(response: Response): Promise<string> {
+  const body = await response.json().catch(() => null);
+  return typeof body?.detail === "string" ? body.detail : "";
+}
+
+/* What to tell the user: the server's own explanation if it gave one. */
+export function errorMessage(err: unknown, fallback: string): string {
+  return (err instanceof ApiError && err.message) || fallback;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     credentials: "include",
@@ -17,7 +33,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
 
   if (!response.ok) {
-    throw new ApiError(response.status, await response.text());
+    if (response.status === 401 && path !== "/auth/me") {
+      window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+    }
+    throw new ApiError(response.status, await errorDetail(response));
   }
 
   if (response.status === 204) {
@@ -34,13 +53,16 @@ export interface User {
   avatar_url: string | null;
 }
 
-export type ApplicationStatus =
-  | "applied"
-  | "interview"
-  | "offer"
-  | "rejected"
-  | "withdrawn"
-  | "unknown";
+export const APPLICATION_STATUSES = [
+  "applied",
+  "interview",
+  "offer",
+  "rejected",
+  "withdrawn",
+  "unknown",
+] as const;
+
+export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
 
 export type InterviewType =
   | "online_assessment"
@@ -105,19 +127,11 @@ export interface ApplicationUpdate {
 
 export interface SyncResult {
   status: string;
-  scanned: number;
-  skipped: number;
   new_applications: number;
   updated_applications: number;
-  merged_duplicates?: number;
-  heuristic_filtered?: number;
-  llm_calls?: number;
-  llm_rejected?: number;
-  job_emails?: number;
-  rejections?: number;
-  gmail_matched?: number;
-  mailbox_90d?: number;
-  duration_seconds?: number;
+  rejections: number;
+  /* Emails over the per-sync limit; the next sync picks them up. */
+  deferred: number;
 }
 
 export interface SyncStatus {

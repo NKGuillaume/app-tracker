@@ -1,20 +1,13 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
 import type { Application, ApplicationStatus, InterviewType } from "../api/client";
-import { api } from "../api/client";
+import { APPLICATION_STATUSES, api, errorMessage } from "../api/client";
 import { capitalize } from "../format";
-import { INTERVIEW_TYPE_LABELS, INTERVIEW_TYPES } from "../interviewTypes";
-
-const STATUS_OPTIONS: ApplicationStatus[] = [
-  "applied",
-  "interview",
-  "offer",
-  "rejected",
-  "withdrawn",
-  "unknown",
-];
+import { gmailThreadUrl } from "../gmail";
+import { INTERVIEW_TYPE_LABELS, INTERVIEW_TYPES } from "../interviews";
 
 interface ApplicationDetailDrawerProps {
   application: Application;
+  userEmail: string;
   onClose: () => void;
   onSaved: () => void;
   onDeleted: () => void;
@@ -22,6 +15,7 @@ interface ApplicationDetailDrawerProps {
 
 export function ApplicationDetailDrawer({
   application,
+  userEmail,
   onClose,
   onSaved,
   onDeleted,
@@ -38,45 +32,39 @@ export function ApplicationDetailDrawer({
   const [deleting, setDeleting] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [closing, setClosing] = useState(false);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const firstFieldRef = useRef<HTMLInputElement>(null);
+  const afterClose = useRef(onClose);
 
-  const gmailThreadUrl = `https://mail.google.com/mail/u/0/#all/${application.gmail_thread_id}`;
   const companyMissing = company.trim() === "";
+  const busy = saving || deleting || closing;
 
-  // Move focus into the dialog, return it to where it was on close, and
-  // stop the page behind from scrolling.
-  useEffect(() => {
-    const previouslyFocused = document.activeElement as HTMLElement | null;
+  // showModal traps focus and makes the page behind inert; close() hands focus
+  // back to the row. A layout effect, so close() runs before the node is removed.
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current!;
+    dialog.showModal();
     firstFieldRef.current?.focus();
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      previouslyFocused?.focus?.();
-    };
+    return () => dialog.close();
   }, []);
 
   // Play the exit animation, then hand off to the parent (which unmounts us).
-  const [closing, setClosing] = useState(false);
-  const afterClose = useRef(onClose);
-  const requestClose = (after: () => void = onClose) => {
+  const closeThen = (after: () => void) => {
     // Reduced motion disables the animation, so animationend would never fire.
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return after();
     afterClose.current = after;
     setClosing(true);
   };
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") requestClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  });
+  // Ignored mid-request, or the parent would never hear that the save finished.
+  const dismiss = () => {
+    if (!busy) closeThen(onClose);
+  };
 
   const handleSave = async (event: FormEvent) => {
     event.preventDefault();
-    if (companyMissing) return;
+    if (companyMissing || busy) return;
     setSaving(true);
     setError(null);
     try {
@@ -90,9 +78,9 @@ export function ApplicationDetailDrawer({
           interview_deadline: deadline || null,
         }),
       });
-      requestClose(onSaved);
-    } catch {
-      setError("Couldn't save changes. Try again.");
+      closeThen(onSaved);
+    } catch (err) {
+      setError(errorMessage(err, "Couldn't save changes. Try again."));
     } finally {
       setSaving(false);
     }
@@ -107,9 +95,9 @@ export function ApplicationDetailDrawer({
     setError(null);
     try {
       await api.deleteApplication(application.id);
-      requestClose(onDeleted);
-    } catch {
-      setError("Couldn't delete this application. Try again.");
+      closeThen(onDeleted);
+    } catch (err) {
+      setError(errorMessage(err, "Couldn't delete this application. Try again."));
       setConfirmingDelete(false);
     } finally {
       setDeleting(false);
@@ -117,25 +105,35 @@ export function ApplicationDetailDrawer({
   };
 
   return (
-    <>
-      <div
-        className={`drawer-scrim${closing ? " is-closing" : ""}`}
-        onClick={() => requestClose()}
-        aria-hidden="true"
-      />
-      <form
-        className={`drawer${closing ? " is-closing" : ""}`}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="drawer-title"
-        onSubmit={handleSave}
-        onAnimationEnd={(e) => {
-          if (closing && e.target === e.currentTarget) afterClose.current();
-        }}
-      >
+    <dialog
+      ref={dialogRef}
+      className={`drawer${closing ? " is-closing" : ""}`}
+      aria-labelledby="drawer-title"
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        e.preventDefault(); // the native close would skip the exit animation
+        dismiss();
+      }}
+      onCancel={(e) => {
+        e.preventDefault(); // Android back gesture
+        dismiss();
+      }}
+      onClose={() => {
+        // The browser may force a close regardless; don't leave a hidden dialog mounted.
+        if (!dialogRef.current?.open) onClose();
+      }}
+      // The form fills the dialog, so a click on the dialog itself is on the backdrop.
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) dismiss();
+      }}
+      onAnimationEnd={(e) => {
+        if (closing && e.target === e.currentTarget) afterClose.current();
+      }}
+    >
+      <form className="drawer__form" onSubmit={handleSave}>
         <div className="drawer__header">
           <h2 id="drawer-title">Edit application</h2>
-          <button type="button" className="btn btn--ghost" onClick={() => requestClose()}>
+          <button type="button" className="btn btn--ghost" onClick={dismiss}>
             Close
           </button>
         </div>
@@ -145,6 +143,7 @@ export function ApplicationDetailDrawer({
           <input
             ref={firstFieldRef}
             type="text"
+            autoComplete="off"
             className="input"
             value={company}
             required
@@ -163,6 +162,7 @@ export function ApplicationDetailDrawer({
           <span>Job title</span>
           <input
             type="text"
+            autoComplete="off"
             className="input"
             value={jobTitle}
             onChange={(e) => setJobTitle(e.target.value)}
@@ -176,7 +176,7 @@ export function ApplicationDetailDrawer({
             value={status}
             onChange={(e) => setStatus(e.target.value as ApplicationStatus)}
           >
-            {STATUS_OPTIONS.map((option) => (
+            {APPLICATION_STATUSES.map((option) => (
               <option key={option} value={option}>
                 {capitalize(option)}
               </option>
@@ -206,6 +206,7 @@ export function ApplicationDetailDrawer({
               <span>Platform</span>
               <input
                 type="text"
+            autoComplete="off"
                 className="input"
                 value={platform}
                 aria-describedby="platform-help"
@@ -235,7 +236,12 @@ export function ApplicationDetailDrawer({
           </div>
         )}
 
-        <a href={gmailThreadUrl} target="_blank" rel="noreferrer" className="drawer__link">
+        <a
+          href={gmailThreadUrl(userEmail, application.gmail_thread_id)}
+          target="_blank"
+          rel="noreferrer"
+          className="drawer__link"
+        >
           Open email thread in Gmail
           <span className="visually-hidden"> (opens in a new tab)</span>
         </a>
@@ -250,21 +256,21 @@ export function ApplicationDetailDrawer({
           <button
             type="submit"
             className="btn btn--primary"
-            disabled={saving || deleting || companyMissing}
+            disabled={busy || companyMissing}
           >
-            {saving ? "Saving..." : "Save"}
+            {saving ? "Saving…" : "Save"}
           </button>
           <button
             type="button"
             className={`btn ${confirmingDelete ? "btn--danger-confirm" : "btn--danger"}`}
             onClick={handleDelete}
             onBlur={() => setConfirmingDelete(false)}
-            disabled={saving || deleting}
+            disabled={busy}
           >
-            {deleting ? "Deleting..." : confirmingDelete ? "Confirm delete" : "Delete"}
+            {deleting ? "Deleting…" : confirmingDelete ? "Confirm delete" : "Delete"}
           </button>
         </div>
       </form>
-    </>
+    </dialog>
   );
 }

@@ -1,3 +1,4 @@
+import { useSearchParams } from "react-router-dom";
 import type { ApplicationStatus } from "../api/client";
 import { api } from "../api/client";
 import { StatusBadge } from "../components/StatusBadge";
@@ -36,7 +37,19 @@ const EXAMPLE_ROWS: { company: string; title: string; status: ApplicationStatus 
   { company: "Halcyon Bio", title: "Platform Engineer", status: "rejected" },
 ];
 
+/* Reasons the backend's /auth/callback can send back as ?auth_error=. */
+const AUTH_ERRORS: Record<string, string> = {
+  cancelled: "Sign-in was cancelled. Nothing was connected.",
+  expired: "That sign-in link expired. Sign in again.",
+  gmail_access:
+    "Gmail access wasn’t granted, and the tracker can’t find your applications without it. Sign in again and keep the Gmail box ticked.",
+  failed: "Google sign-in didn’t complete. Try again.",
+};
+
 export function Login() {
+  const [params] = useSearchParams();
+  const reason = params.get("auth_error");
+
   return (
     <main className="login">
       <section className="login__copy">
@@ -45,6 +58,11 @@ export function Login() {
           Connect Gmail once. Confirmations, interviews, offers and rejections sort themselves
           into one list.
         </p>
+        {reason && (
+          <p className="login__error" role="alert">
+            {AUTH_ERRORS[reason] ?? AUTH_ERRORS.failed}
+          </p>
+        )}
         {/* Full-page navigation, not a fetch: OAuth requires a top-level redirect. */}
         <a href={api.loginUrl()} className="btn btn--ghost btn--lg">
           <GoogleMark />

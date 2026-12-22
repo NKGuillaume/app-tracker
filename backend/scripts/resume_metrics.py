@@ -11,7 +11,8 @@ import json
 from collections import Counter
 
 from app.db import get_db
-from app.services import sync_pipeline
+from app.services import gmail_client, sync_pipeline
+from app.services.crypto import decrypt_token
 from scripts.common import EVAL_DIR, load_user, pct
 
 
@@ -36,6 +37,9 @@ def main() -> None:
     else:
         print("Running manual sync (this calls Gmail and OpenAI)...")
         stats = sync_pipeline.run_manual_sync(user)
+        stats["mailbox_90d"] = gmail_client.count_messages(
+            decrypt_token(user["google_refresh_token_encrypted"]), sync_pipeline.MANUAL_SYNC_WINDOW
+        )
 
     statuses = _count_rows("applications", user["id"], "status")
     classifications = _count_rows("processed_emails", user["id"], "classification")
@@ -60,8 +64,8 @@ def main() -> None:
         print(f"   ({stats['fetch_failed']} emails could not be fetched from Gmail and were left out)")
     if stats.get("llm_errors"):
         print(f"   ({stats['llm_errors']} OpenAI calls failed and were left out)")
-    if matched >= sync_pipeline.MAX_MANUAL_SYNC_MESSAGES:
-        print(f"   (note: hit the {sync_pipeline.MAX_MANUAL_SYNC_MESSAGES}-message cap)")
+    if stats["deferred"]:
+        print(f"   ({stats['deferred']} emails were over the per-sync limit and wait for the next sync)")
 
     print("2. Accuracy: run scripts.eval_extraction (export, label, score)")
 

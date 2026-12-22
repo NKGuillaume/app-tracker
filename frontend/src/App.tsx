@@ -11,7 +11,7 @@ function Root() {
   if (loading) {
     return (
       <div className="center-screen">
-        <p className="status-text">Loading...</p>
+        <p className="status-text">Loading…</p>
       </div>
     );
   }

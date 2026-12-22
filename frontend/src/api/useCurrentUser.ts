@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { ApiError, api, type User } from "./client";
+import { useCallback, useEffect, useState } from "react";
+import { ApiError, SESSION_EXPIRED_EVENT, api, type User } from "./client";
 
 interface CurrentUserState {
   user: User | null;
@@ -43,5 +43,12 @@ export function useCurrentUser(): CurrentUserState {
     };
   }, [version]);
 
-  return { user, loading, unreachable, refetch: () => setVersion((v) => v + 1) };
+  const refetch = useCallback(() => setVersion((v) => v + 1), []);
+
+  useEffect(() => {
+    window.addEventListener(SESSION_EXPIRED_EVENT, refetch);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, refetch);
+  }, [refetch]);
+
+  return { user, loading, unreachable, refetch };
 }

@@ -1,4 +1,4 @@
-import { NavLink } from "react-router-dom";
+import { Link, NavLink } from "react-router-dom";
 import type { User } from "../api/client";
 import { api } from "../api/client";
 
@@ -16,7 +16,9 @@ export function AppHeader({ user, onLoggedOut }: AppHeaderProps) {
   return (
     <header className="app-header">
       <div className="app-header__left">
-        <h1>Application Tracker</h1>
+        <Link to="/" className="app-header__brand">
+          Application Tracker
+        </Link>
         <nav className="app-nav" aria-label="Main">
           <NavLink to="/" end className="app-nav__link">
             Applications

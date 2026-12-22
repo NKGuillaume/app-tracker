@@ -1,6 +1,6 @@
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.auth.deps import get_current_user
 from app.db import get_db
@@ -10,16 +10,19 @@ router = APIRouter(prefix="/sync", tags=["sync"])
 
 
 @router.post("/manual")
-async def manual_sync(current_user: dict = Depends(get_current_user)) -> dict[str, Any]:
+def manual_sync(current_user: dict = Depends(get_current_user)) -> dict[str, Any]:
     # Synchronous for v1 -- expected email volume per user is small enough that this
     # completes well within a normal request timeout. Revisit with BackgroundTasks +
     # polling if that stops being true.
-    stats = sync_pipeline.run_manual_sync(current_user)
+    try:
+        stats = sync_pipeline.run_manual_sync(current_user)
+    except sync_pipeline.SyncInProgressError:
+        raise HTTPException(status_code=409, detail="A sync is already running. Give it a minute.")
     return {"status": "completed", **stats}
 
 
 @router.get("/status")
-async def sync_status(current_user: dict = Depends(get_current_user)) -> dict[str, Any]:
+def sync_status(current_user: dict = Depends(get_current_user)) -> dict[str, Any]:
     db = get_db()
     result = (
         db.table("sync_state")

@@ -147,7 +147,9 @@ def _address(sender: str) -> str:
 
 def _sender_matches(sender: str) -> bool:
     address = _address(sender)
-    if any(domain in address for domain in ATS_SENDER_DOMAINS):
+    host = address.rpartition("@")[2]
+    # Whole domain labels only: "clever.com" contains "lever.co" but isn't Lever.
+    if any(host == domain or host.endswith(f".{domain}") for domain in ATS_SENDER_DOMAINS):
         return True
     return any(pattern.search(address) for pattern in TRUSTED_SENDER_PATTERNS)
 

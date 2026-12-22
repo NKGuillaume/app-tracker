@@ -1,4 +1,7 @@
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Response
+import logging
+import secrets
+
+from fastapi import APIRouter, Cookie, Depends, Response
 from fastapi.responses import RedirectResponse
 
 from app.auth import google_oauth
@@ -9,52 +12,68 @@ from app.db import get_db
 from app.models.schemas import UserOut
 from app.services.crypto import encrypt_token
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 STATE_COOKIE_NAME = "oauth_state"
 CODE_VERIFIER_COOKIE_NAME = "oauth_code_verifier"
 
 
+def _set_cookie(response: Response, name: str, value: str, max_age: int) -> None:
+    response.set_cookie(
+        name,
+        value,
+        httponly=True,
+        secure=settings.cookies_secure,
+        samesite="lax",
+        max_age=max_age,
+    )
+
+
+def _login_failed(reason: str) -> RedirectResponse:
+    """The browser lands on /callback directly, so errors go back to the login page
+    (which has a message per reason) rather than out as raw JSON."""
+    return RedirectResponse(f"{settings.frontend_origin}/?auth_error={reason}")
+
+
 @router.get("/login")
-async def login() -> RedirectResponse:
+def login() -> RedirectResponse:
     state = google_oauth.generate_state()
     code_verifier = google_oauth.generate_code_verifier()
     auth_url = google_oauth.get_authorization_url(state, code_verifier)
 
     response = RedirectResponse(auth_url)
-    response.set_cookie(
-        STATE_COOKIE_NAME,
-        state,
-        httponly=True,
-        secure=settings.cookies_secure,
-        samesite="lax",
-        max_age=600,
-    )
-    response.set_cookie(
-        CODE_VERIFIER_COOKIE_NAME,
-        code_verifier,
-        httponly=True,
-        secure=settings.cookies_secure,
-        samesite="lax",
-        max_age=600,
-    )
+    _set_cookie(response, STATE_COOKIE_NAME, state, max_age=600)
+    _set_cookie(response, CODE_VERIFIER_COOKIE_NAME, code_verifier, max_age=600)
     return response
 
 
 @router.get("/callback")
-async def callback(
-    code: str,
-    state: str,
+def callback(
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
     oauth_state: str | None = Cookie(default=None, alias=STATE_COOKIE_NAME),
     oauth_code_verifier: str | None = Cookie(default=None, alias=CODE_VERIFIER_COOKIE_NAME),
 ) -> RedirectResponse:
-    if not oauth_state or oauth_state != state:
-        raise HTTPException(status_code=400, detail="Invalid or missing OAuth state")
-    if not oauth_code_verifier:
-        raise HTTPException(status_code=400, detail="Missing PKCE code verifier")
+    if error:
+        return _login_failed("cancelled" if error == "access_denied" else "failed")
+    if not (code and state and oauth_state and oauth_code_verifier) or not secrets.compare_digest(
+        oauth_state.encode(), state.encode()
+    ):
+        return _login_failed("expired")
 
-    credentials = google_oauth.exchange_code_for_tokens(code, oauth_code_verifier)
-    claims = google_oauth.verify_id_token(credentials)
+    try:
+        credentials = google_oauth.exchange_code_for_tokens(code, oauth_code_verifier)
+        claims = google_oauth.verify_id_token(credentials)
+    except Warning:
+        # oauthlib raises a Warning when the granted scopes differ from those requested,
+        # i.e. the user unticked Gmail on Google's consent screen.
+        return _login_failed("gmail_access")
+    except Exception:
+        logger.exception("Google sign-in failed")
+        return _login_failed("failed")
 
     google_sub = claims["sub"]
     email = claims["email"]
@@ -80,10 +99,8 @@ async def callback(
         db.table("users").update(user_data).eq("id", user_id).execute()
     else:
         if "google_refresh_token_encrypted" not in user_data:
-            raise HTTPException(
-                status_code=500,
-                detail="Google did not return a refresh token on first consent",
-            )
+            logger.error("Google did not return a refresh token on first consent")
+            return _login_failed("failed")
         inserted = db.table("users").insert(user_data).execute()
         user_id = inserted.data[0]["id"]
 
@@ -92,24 +109,17 @@ async def callback(
     response = RedirectResponse(f"{settings.frontend_origin}/auth/callback")
     response.delete_cookie(STATE_COOKIE_NAME)
     response.delete_cookie(CODE_VERIFIER_COOKIE_NAME)
-    response.set_cookie(
-        SESSION_COOKIE_NAME,
-        session_token,
-        httponly=True,
-        secure=settings.cookies_secure,
-        samesite="lax",
-        max_age=SESSION_EXPIRE_DAYS * 24 * 3600,
-    )
+    _set_cookie(response, SESSION_COOKIE_NAME, session_token, max_age=SESSION_EXPIRE_DAYS * 24 * 3600)
     return response
 
 
 @router.post("/logout", status_code=204)
-async def logout() -> Response:
+def logout() -> Response:
     response = Response(status_code=204)
     response.delete_cookie(SESSION_COOKIE_NAME)
     return response
 
 
 @router.get("/me", response_model=UserOut)
-async def me(current_user: dict = Depends(get_current_user)) -> UserOut:
+def me(current_user: dict = Depends(get_current_user)) -> UserOut:
     return UserOut(**current_user)

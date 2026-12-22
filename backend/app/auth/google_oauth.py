@@ -60,7 +60,6 @@ def get_authorization_url(state: str, code_verifier: str) -> str:
     auth_url, _ = flow.authorization_url(
         access_type="offline",
         prompt="consent",
-        include_granted_scopes="true",
         state=state,
     )
     return auth_url

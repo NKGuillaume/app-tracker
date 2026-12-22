@@ -5,6 +5,8 @@ Shared by manual sync (Phase B) and the Pub/Sub webhook (Phase C) -- both just
 supply a different list of message ids and call `_process_message_ids`.
 """
 
+import logging
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -16,18 +18,27 @@ from app.services.crypto import decrypt_token
 from app.services.email_extraction import classify_and_extract, match_application
 from app.services.matching import is_known_company, same_application, title_within
 
+logger = logging.getLogger(__name__)
+
 # Bounded by date AND by a job-application search (ATS senders + subject keywords,
-# including internship terms) so the 300-message budget is spent on relevant mail
-# rather than the newest 300 messages of any kind.
+# including internship terms) so the message budget is spent on relevant mail rather
+# than the newest messages of any kind.
 MANUAL_SYNC_WINDOW = "newer_than:90d"
 MANUAL_SYNC_QUERY = f"{MANUAL_SYNC_WINDOW} {heuristics.gmail_search_query()}"
-MAX_MANUAL_SYNC_MESSAGES = 300
+# Listing ids is cheap; downloading and classifying is not. List the whole window, then
+# process at most this many unseen emails per sync. The rest wait for the next sync.
+MAX_LISTED_MESSAGES = 2000
+MAX_NEW_MESSAGES_PER_SYNC = 300
 
 
-def _internal_date_to_iso(internal_date_ms: str | None) -> str | None:
-    if not internal_date_ms:
-        return None
-    return datetime.fromtimestamp(int(internal_date_ms) / 1000, tz=timezone.utc).date().isoformat()
+class SyncInProgressError(Exception):
+    """The user already has a sync running."""
+
+
+# shortcut: guards one process only, which is how Render runs this; move to a database
+# lock before adding workers or instances.
+_syncing_users: set[str] = set()
+_syncing_lock = threading.Lock()
 
 
 def _mark_processed(
@@ -143,7 +154,8 @@ def _find_existing_application(
     try:
         chosen = match_application(company, job_title, status, candidates)
     except Exception:
-        chosen = None  # matching is best effort; a new row is the safe fallback
+        logger.warning("AI matching failed; saving a separate application", exc_info=True)
+        chosen = None
     return next((r for r in candidates if r["id"] == chosen), None)
 
 
@@ -171,7 +183,7 @@ def _upsert_application(db: Any, user_id: str, message_summary: dict, extraction
         db, user_id, thread_id, extraction.company, extraction.job_title, extraction.status
     )
 
-    email_date = _internal_date_to_iso(message_summary.get("internal_date"))
+    email_date = message_summary["sent_date"]
     application_date = (
         extraction.application_date.isoformat() if extraction.application_date else email_date
     )
@@ -213,18 +225,45 @@ def _upsert_application(db: Any, user_id: str, message_summary: dict, extraction
                 ).eq("id", application_id).execute()
             return application_id, False
 
-        update_row = dict(row)
-        update_row["updated_at"] = now
         if not advances:
-            update_row.pop("status")
+            # The row already reflects a later email, which stays its source. An
+            # earlier one can only fill in what is missing and correct the date.
+            patch = {}
+            if extraction.job_title and not existing.get("job_title"):
+                patch["job_title"] = extraction.job_title
+            if application_date and (
+                not existing.get("application_date")
+                or (extraction.status == "applied" and application_date < existing["application_date"])
+            ):
+                patch["application_date"] = application_date
+            if patch:
+                db.table("applications").update({**patch, "updated_at": now}).eq(
+                    "id", application_id
+                ).execute()
+            return application_id, False
+
+        update_row = {**row, "updated_at": now}
         # The application date marks when they applied; a later status email
         # must not shift it forward.
         if existing.get("application_date"):
             update_row.pop("application_date")
-        # Don't erase a known role because a follow-up email omitted it.
-        if not extraction.job_title and existing.get("job_title"):
+        # Don't erase a known company or role because a follow-up email omitted it.
+        if not extraction.company:
+            update_row.pop("company")
+        if not extraction.job_title:
             update_row.pop("job_title")
-        update_row.update(_interview_fields(extraction))
+
+        interview = _interview_fields(extraction)
+        new_type, old_type = interview.get("interview_type"), existing.get("interview_type")
+        if new_type and old_type and new_type != old_type:
+            # A new step: the last step's platform, deadline and prep tips don't apply.
+            update_row.update(
+                assessment_platform=None,
+                interview_deadline=None,
+                interview_prep=None,
+                interview_prep_generated_at=None,
+            )
+        update_row.update(interview)
         db.table("applications").update(update_row).eq("id", application_id).execute()
         return application_id, False
 
@@ -365,9 +404,10 @@ def _safe_extract(summary: dict) -> Any:
             summary["subject"],
             summary["sender"],
             summary["body_text"],
-            _internal_date_to_iso(summary.get("internal_date")),
+            summary["sent_date"],
         )
     except Exception:
+        logger.warning("Extraction failed for message %s; will retry", summary["id"], exc_info=True)
         return None
 
 
@@ -383,12 +423,13 @@ def _process_message_ids(
     LLM_CONCURRENCY at a time. Results are still applied oldest-first, one at a
     time, so the newest email decides an application's status.
     """
-    # scanned = skipped + fetch_failed + heuristic_filtered + llm_calls, and
+    # scanned = skipped + deferred + fetch_failed + heuristic_filtered + llm_calls, and
     # llm_calls = llm_rejected + llm_errors + job_emails. The extra counters exist
     # so the cost saving of the keyword pre-filter can be measured, not guessed.
     stats = {
         "scanned": len(message_ids),
         "skipped": 0,
+        "deferred": 0,
         "fetch_failed": 0,
         "heuristic_filtered": 0,
         "llm_calls": 0,
@@ -404,6 +445,9 @@ def _process_message_ids(
     seen = _processed_ids(db, user_id, message_ids) if persist else set()
     new_ids = [m for m in dict.fromkeys(message_ids) if m not in seen]
     stats["skipped"] = len(message_ids) - len(new_ids)
+    # Newest first, so the budget goes to the most recent mail.
+    stats["deferred"] = max(0, len(new_ids) - MAX_NEW_MESSAGES_PER_SYNC)
+    new_ids = new_ids[:MAX_NEW_MESSAGES_PER_SYNC]
 
     summaries = gmail_client.get_message_summaries(refresh_token, new_ids)
     # Not marked processed, so the next sync retries them.
@@ -463,23 +507,33 @@ def _process_message_ids(
 
 
 def run_manual_sync(user: dict) -> dict[str, Any]:
+    """Raises SyncInProgressError if this user's previous sync hasn't finished: two
+    overlapping runs would classify, and pay for, the same emails twice."""
+    with _syncing_lock:
+        if user["id"] in _syncing_users:
+            raise SyncInProgressError
+        _syncing_users.add(user["id"])
+    try:
+        return _run_manual_sync(user)
+    finally:
+        with _syncing_lock:
+            _syncing_users.discard(user["id"])
+
+
+def _run_manual_sync(user: dict) -> dict[str, Any]:
     started = time.perf_counter()
     db = get_db()
     refresh_token = decrypt_token(user["google_refresh_token_encrypted"])
 
+    # Read before listing, so mail that arrives during the sync isn't skipped next time.
+    current_history_id = gmail_client.get_current_history_id(refresh_token)
     message_ids = gmail_client.list_candidate_message_ids(
-        refresh_token, MANUAL_SYNC_QUERY, MAX_MANUAL_SYNC_MESSAGES
+        refresh_token, MANUAL_SYNC_QUERY, MAX_LISTED_MESSAGES
     )
     stats: dict[str, Any] = _process_message_ids(db, user, refresh_token, message_ids)
-    # Stage 1 of filtering happens server-side in the Gmail search query; compare
-    # what it matched against everything in the same 90-day window.
     stats["gmail_matched"] = len(message_ids)
-    stats["mailbox_90d"] = gmail_client.count_messages(
-        refresh_token, MANUAL_SYNC_WINDOW
-    )
     stats["merged_duplicates"] = _merge_duplicate_applications(db, user["id"])
 
-    current_history_id = gmail_client.get_current_history_id(refresh_token)
     db.table("sync_state").upsert(
         {
             "user_id": user["id"],
@@ -499,7 +553,7 @@ def measure_full_sync(user: dict) -> dict[str, Any]:
     started = time.perf_counter()
     refresh_token = decrypt_token(user["google_refresh_token_encrypted"])
     message_ids = gmail_client.list_candidate_message_ids(
-        refresh_token, MANUAL_SYNC_QUERY, MAX_MANUAL_SYNC_MESSAGES
+        refresh_token, MANUAL_SYNC_QUERY, MAX_LISTED_MESSAGES
     )
     stats: dict[str, Any] = _process_message_ids(
         None, user, refresh_token, message_ids, persist=False
@@ -516,11 +570,12 @@ def run_webhook_sync(user: dict, start_history_id: str) -> dict[str, int]:
     db = get_db()
     refresh_token = decrypt_token(user["google_refresh_token_encrypted"])
 
+    # Read before listing, so mail that arrives during the sync isn't skipped next time.
+    current_history_id = gmail_client.get_current_history_id(refresh_token)
     message_ids = gmail_client.history_list(refresh_token, start_history_id)
     stats = _process_message_ids(db, user, refresh_token, message_ids)
     stats["merged_duplicates"] = _merge_duplicate_applications(db, user["id"])
 
-    current_history_id = gmail_client.get_current_history_id(refresh_token)
     db.table("sync_state").upsert(
         {"user_id": user["id"], "last_history_id": current_history_id}
     ).execute()

@@ -1,61 +1,42 @@
-import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
-import type { KeyboardEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { Application } from "../api/client";
-import { formatDate, parseDate } from "../format";
+import { formatDate, weekLabel } from "../format";
 import { StatusBadge } from "./StatusBadge";
 
-const columnHelper = createColumnHelper<Application>();
+type SortColumn = "company" | "job_title" | "status" | "application_date" | "updated_at";
 
-const columns = [
-  columnHelper.accessor("company", {
-    header: "Company",
-    id: "company",
-    cell: (info) => <span className="cell-company">{info.getValue()}</span>,
-  }),
-  columnHelper.accessor("job_title", {
-    header: "Job Title",
-    id: "job_title",
-    cell: (info) => info.getValue() ?? <span className="cell-empty">Not set</span>,
-  }),
-  columnHelper.accessor("status", {
-    header: "Status",
-    id: "status",
-    cell: (info) => <StatusBadge status={info.getValue()} />,
-  }),
-  columnHelper.accessor("application_date", {
-    header: "Applied",
-    id: "application_date",
-    cell: (info) => {
-      const value = info.getValue();
-      return value ? (
-        <span className="cell-date">{formatDate(value)}</span>
-      ) : (
-        <span className="cell-empty">Not set</span>
-      );
-    },
-  }),
-  columnHelper.accessor("updated_at", {
-    header: "Last Updated",
-    id: "updated_at",
-    cell: (info) => <span className="cell-date">{formatDate(info.getValue())}</span>,
-  }),
-];
-
-/* Week bucket for the group separators shown when sorting by a date column. */
-function weekLabel(value: string | null): string {
-  if (!value) return "No date";
-  const date = parseDate(value);
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const startOfDay = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const days = Math.round((startOfToday.getTime() - startOfDay.getTime()) / 86_400_000);
-  if (days < 7) return "This week";
-  if (days < 14) return "Last week";
-  return `${Math.floor(days / 7)} weeks ago`;
+interface Column {
+  id: SortColumn;
+  header: string;
+  /* First click sorts the useful way round: A to Z for text, newest first for dates. */
+  firstSort: "asc" | "desc";
+  cell: (application: Application) => ReactNode;
 }
 
-const GROUPABLE_COLUMNS = ["application_date", "updated_at"] as const;
-type GroupableColumn = (typeof GROUPABLE_COLUMNS)[number];
+const NOT_SET = <span className="cell-empty">Not set</span>;
+
+const COLUMNS: Column[] = [
+  { id: "company", header: "Company", firstSort: "asc", cell: (a) => a.company },
+  { id: "job_title", header: "Job title", firstSort: "asc", cell: (a) => a.job_title ?? NOT_SET },
+  {
+    id: "status",
+    header: "Status",
+    firstSort: "asc",
+    cell: (a) => <StatusBadge status={a.status} />,
+  },
+  {
+    id: "application_date",
+    header: "Applied",
+    firstSort: "desc",
+    cell: (a) => (a.application_date ? formatDate(a.application_date) : NOT_SET),
+  },
+  {
+    id: "updated_at",
+    header: "Last updated",
+    firstSort: "desc",
+    cell: (a) => formatDate(a.updated_at),
+  },
+];
 
 interface ApplicationsTableProps {
   applications: Application[];
@@ -74,19 +55,15 @@ interface ApplicationsTableProps {
 /* Skeleton rows mirror the real column layout so the table doesn't jump
    when data arrives. */
 function SkeletonRows() {
-  return (
-    <>
-      {Array.from({ length: 6 }, (_, i) => (
-        <tr key={i} className="skeleton-row">
-          {columns.map((_, j) => (
-            <td key={j}>
-              <span className="skeleton" style={{ width: j === 0 ? "70%" : "50%" }} />
-            </td>
-          ))}
-        </tr>
+  return Array.from({ length: 6 }, (_, i) => (
+    <tr key={i}>
+      {COLUMNS.map((column) => (
+        <td key={column.id} className={`col-${column.id}`}>
+          <span className="skeleton" style={{ width: column.id === "company" ? "70%" : "50%" }} />
+        </td>
       ))}
-    </>
-  );
+    </tr>
+  ));
 }
 
 export function ApplicationsTable({
@@ -102,31 +79,10 @@ export function ApplicationsTable({
   onPageChange,
   onRowClick,
 }: ApplicationsTableProps) {
-  const table = useReactTable({
-    data: applications,
-    columns,
-    getCoreRowModel: getCoreRowModel(),
-  });
-
-  const sortColumn = sort.startsWith("-") ? sort.slice(1) : sort;
-  const sortDescending = sort.startsWith("-");
+  const descending = sort.startsWith("-");
+  const sortColumn = descending ? sort.slice(1) : sort;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const initialLoad = loading && applications.length === 0;
-
-  const handleHeaderClick = (columnId: string) => {
-    if (columnId === sortColumn) {
-      onSortChange(sortDescending ? columnId : `-${columnId}`);
-    } else {
-      onSortChange(`-${columnId}`);
-    }
-  };
-
-  const handleRowKeyDown = (event: KeyboardEvent, application: Application) => {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      onRowClick(application);
-    }
-  };
 
   if (!loading && applications.length === 0) {
     return (
@@ -149,114 +105,105 @@ export function ApplicationsTable({
     );
   }
 
+  const handleSort = (column: Column) => {
+    const nextDescending =
+      column.id === sortColumn ? !descending : column.firstSort === "desc";
+    onSortChange(nextDescending ? `-${column.id}` : column.id);
+  };
+
+  const groupLabel = (application: Application): string | null =>
+    sortColumn === "application_date" || sortColumn === "updated_at"
+      ? weekLabel(application[sortColumn])
+      : null;
+
+  const rows: ReactNode[] = [];
+  let previousLabel: string | null = null;
+  for (const application of applications) {
+    const label = groupLabel(application);
+    if (label && label !== previousLabel) {
+      rows.push(
+        <tr key={`week-${label}`} className="week-row">
+          <th colSpan={COLUMNS.length} scope="colgroup">
+            {label}
+          </th>
+        </tr>,
+      );
+      previousLabel = label;
+    }
+    rows.push(
+      // The whole row is a mouse target; keyboard and screen readers use the
+      // button in the first cell, whose click bubbles up to the row.
+      <tr key={application.id} className="data-row" onClick={() => onRowClick(application)}>
+        {COLUMNS.map((column) => (
+          <td key={column.id} className={`col-${column.id}`}>
+            {column.id === "company" ? (
+              <button type="button" className="row-button" aria-haspopup="dialog">
+                {application.company}
+              </button>
+            ) : (
+              column.cell(application)
+            )}
+          </td>
+        ))}
+      </tr>,
+    );
+  }
+
   return (
     <div className="table-card">
-      <div className="table-scroll">
-        <table
-          className={`app-table${loading && !initialLoad ? " app-table--busy" : ""}`}
-          aria-busy={loading}
-        >
-          <thead>
-            {table.getHeaderGroups().map((headerGroup) => (
-              <tr key={headerGroup.id}>
-                {headerGroup.headers.map((header) => {
-                  const active = sortColumn === header.column.id;
-                  return (
-                    <th
-                      key={header.id}
-                      scope="col"
-                      aria-sort={active ? (sortDescending ? "descending" : "ascending") : "none"}
-                    >
-                      <button
-                        type="button"
-                        className="th-sort"
-                        onClick={() => handleHeaderClick(header.column.id)}
-                      >
-                        {flexRender(header.column.columnDef.header, header.getContext())}
-                        <span className="sort-arrow" aria-hidden="true">
-                          {active ? (sortDescending ? "↓" : "↑") : ""}
-                        </span>
-                      </button>
-                    </th>
-                  );
-                })}
-              </tr>
-            ))}
-          </thead>
-          <tbody>
-            {initialLoad ? (
-              <SkeletonRows />
-            ) : (
-              (() => {
-                const groupColumn = GROUPABLE_COLUMNS.find((c) => c === sortColumn);
-                const rows: ReactNode[] = [];
-                let previousLabel: string | null = null;
-
-                for (const row of table.getRowModel().rows) {
-                  if (groupColumn) {
-                    const label = weekLabel(row.original[groupColumn as GroupableColumn]);
-                    if (label !== previousLabel) {
-                      rows.push(
-                        <tr key={`week-${label}`} className="week-row">
-                          <th colSpan={columns.length} scope="colgroup">
-                            {label}
-                          </th>
-                        </tr>,
-                      );
-                      previousLabel = label;
-                    }
-                  }
-                  rows.push(
-                    <tr
-                      key={row.id}
-                      className="data-row"
-                      tabIndex={0}
-                      aria-label={`Edit ${row.original.company}${
-                        row.original.job_title ? `, ${row.original.job_title}` : ""
-                      }`}
-                      onClick={() => onRowClick(row.original)}
-                      onKeyDown={(e) => handleRowKeyDown(e, row.original)}
-                    >
-                      {row.getVisibleCells().map((cell) => (
-                        <td key={cell.id}>
-                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                        </td>
-                      ))}
-                    </tr>,
-                  );
-                }
-                return rows;
-              })()
-            )}
-          </tbody>
-        </table>
-      </div>
+      <table className={`app-table${loading && !initialLoad ? " app-table--busy" : ""}`} aria-busy={loading}>
+        <thead>
+          <tr>
+            {COLUMNS.map((column) => {
+              const active = sortColumn === column.id;
+              return (
+                <th
+                  key={column.id}
+                  scope="col"
+                  className={`col-${column.id}`}
+                  aria-sort={active ? (descending ? "descending" : "ascending") : undefined}
+                >
+                  <button type="button" className="th-sort" onClick={() => handleSort(column)}>
+                    {column.header}
+                    <span className="sort-arrow" aria-hidden="true">
+                      {active ? (descending ? "↓" : "↑") : ""}
+                    </span>
+                  </button>
+                </th>
+              );
+            })}
+          </tr>
+        </thead>
+        <tbody>{initialLoad ? <SkeletonRows /> : rows}</tbody>
+      </table>
 
       <div className="table-footer">
         <span>
           {total} application{total === 1 ? "" : "s"}
         </span>
-        <div className="table-footer__pager">
-          <button
-            type="button"
-            className="btn btn--ghost"
-            disabled={page <= 1}
-            onClick={() => onPageChange(page - 1)}
-          >
-            Previous
-          </button>
-          <span>
-            Page {page} of {totalPages}
-          </span>
-          <button
-            type="button"
-            className="btn btn--ghost"
-            disabled={page >= totalPages}
-            onClick={() => onPageChange(page + 1)}
-          >
-            Next
-          </button>
-        </div>
+        {totalPages > 1 && (
+          <nav className="table-footer__pager" aria-label="Pages">
+            <button
+              type="button"
+              className="btn btn--ghost"
+              disabled={page <= 1}
+              onClick={() => onPageChange(page - 1)}
+            >
+              Previous
+            </button>
+            <span>
+              Page {page} of {totalPages}
+            </span>
+            <button
+              type="button"
+              className="btn btn--ghost"
+              disabled={page >= totalPages}
+              onClick={() => onPageChange(page + 1)}
+            >
+              Next
+            </button>
+          </nav>
+        )}
       </div>
     </div>
   );

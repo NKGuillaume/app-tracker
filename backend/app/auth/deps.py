@@ -8,7 +8,9 @@ from app.db import get_db
 SESSION_COOKIE_NAME = "session"
 
 
-async def get_current_user(
+# Plain `def` here and in the routers: the Supabase, Gmail and OpenAI clients block, so
+# FastAPI runs these in its threadpool instead of stalling the event loop.
+def get_current_user(
     session: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
 ) -> dict[str, Any]:
     if session is None:

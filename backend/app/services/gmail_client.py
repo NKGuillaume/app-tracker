@@ -7,6 +7,8 @@ is safe to call from request handlers, background tasks, or the scheduler.
 
 import base64
 import time
+from datetime import datetime, timezone
+from html.parser import HTMLParser
 from typing import Any
 
 from googleapiclient.discovery import Resource, build
@@ -35,7 +37,7 @@ def list_candidate_message_ids(refresh_token: str, query: str, max_results: int 
                 userId="me",
                 q=query,
                 pageToken=page_token,
-                maxResults=min(100, max_results - len(message_ids)),
+                maxResults=min(500, max_results - len(message_ids)),
             )
             .execute()
         )
@@ -130,6 +132,44 @@ def _decode_body_data(data: str) -> str:
     return base64.urlsafe_b64decode(padded).decode("utf-8", errors="replace")
 
 
+class _TextExtractor(HTMLParser):
+    """Collects visible text; everything inside <head>, <style> and <script> is dropped."""
+
+    _HIDDEN = {"head", "style", "script"}
+    _BREAKS = {"br", "p", "div", "tr", "li", "h1", "h2", "h3"}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.chunks: list[str] = []
+        self._hidden_in: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        if tag == "body":
+            self._hidden_in = None  # <head> may legally be left unclosed
+        elif self._hidden_in is None and tag in self._HIDDEN:
+            self._hidden_in = tag
+        elif tag in self._BREAKS:
+            self.chunks.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == self._hidden_in:
+            self._hidden_in = None
+
+    def handle_data(self, data: str) -> None:
+        if self._hidden_in is None:
+            self.chunks.append(data)
+
+
+def _html_to_text(html: str) -> str:
+    """Many ATS emails are HTML only and open with kilobytes of CSS. Without this, the
+    character cap below would hand the extractor nothing but styles."""
+    parser = _TextExtractor()
+    parser.feed(html)
+    parser.close()
+    lines = (" ".join(line.split()) for line in "".join(parser.chunks).splitlines())
+    return "\n".join(line for line in lines if line)
+
+
 def _extract_body_text(payload: dict) -> str:
     body = payload.get("body", {})
     if payload.get("mimeType") == "text/plain" and body.get("data"):
@@ -145,7 +185,8 @@ def _extract_body_text(payload: dict) -> str:
             return text
 
     if body.get("data"):
-        return _decode_body_data(body["data"])
+        text = _decode_body_data(body["data"])
+        return _html_to_text(text) if payload.get("mimeType") == "text/html" else text
 
     return ""
 
@@ -154,6 +195,12 @@ def _extract_body_text(payload: dict) -> str:
 # classification/extraction and keeps prompt size (and cost) predictable regardless
 # of email length.
 _MAX_BODY_CHARS = 4000
+
+
+def _sent_date(internal_date_ms: str | None) -> str | None:
+    if not internal_date_ms:
+        return None
+    return datetime.fromtimestamp(int(internal_date_ms) / 1000, tz=timezone.utc).date().isoformat()
 
 
 def _summarize(message: dict) -> dict[str, Any]:
@@ -171,6 +218,7 @@ def _summarize(message: dict) -> dict[str, Any]:
         "snippet": message.get("snippet", ""),
         "body_text": body_text[:_MAX_BODY_CHARS],
         "internal_date": message.get("internalDate"),
+        "sent_date": _sent_date(message.get("internalDate")),
     }
 
 
