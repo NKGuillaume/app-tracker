@@ -46,7 +46,7 @@ const AUTH_ERRORS: Record<string, string> = {
   failed: "Google sign-in didn’t complete. Try again.",
 };
 
-export function Login() {
+export function Login({ waking = false }: { waking?: boolean }) {
   const [params] = useSearchParams();
   const reason = params.get("auth_error");
 
@@ -69,6 +69,9 @@ export function Login() {
           Sign in with Google
         </a>
         <p className="login__fineprint">Read-only Gmail access. Edit or delete any entry.</p>
+        <p className="login__fineprint" role="status">
+          {waking && "The server is waking up, so signing in may take up to a minute."}
+        </p>
       </section>
 
       <section className="login__preview" aria-label="Example of the tracker">

@@ -57,9 +57,20 @@ export function ApplicationDetailDrawer({
     setClosing(true);
   };
 
+  const changed =
+    company !== application.company ||
+    jobTitle !== (application.job_title ?? "") ||
+    status !== application.status ||
+    interviewType !== (application.interview_type ?? "") ||
+    platform !== (application.assessment_platform ?? "") ||
+    deadline !== (application.interview_deadline ?? "");
+
   // Ignored mid-request, or the parent would never hear that the save finished.
+  // A stray tap outside the drawer must not throw away what was typed.
   const dismiss = () => {
-    if (!busy) closeThen(onClose);
+    if (busy) return;
+    if (changed && !window.confirm("Close without saving your changes?")) return;
+    closeThen(onClose);
   };
 
   const handleSave = async (event: FormEvent) => {
@@ -206,7 +217,7 @@ export function ApplicationDetailDrawer({
               <span>Platform</span>
               <input
                 type="text"
-            autoComplete="off"
+                autoComplete="off"
                 className="input"
                 value={platform}
                 aria-describedby="platform-help"

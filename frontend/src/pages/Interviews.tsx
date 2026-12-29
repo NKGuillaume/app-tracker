@@ -5,6 +5,7 @@ import { AppHeader } from "../components/AppHeader";
 import { ApplicationDetailDrawer } from "../components/ApplicationDetailDrawer";
 import { InterviewCard, type PrepState } from "../components/InterviewCard";
 import { groupInterviews } from "../interviews";
+import { useTitle } from "../useTitle";
 
 interface InterviewsProps {
   user: User;
@@ -12,6 +13,7 @@ interface InterviewsProps {
 }
 
 export function Interviews({ user, onLoggedOut }: InterviewsProps) {
+  useTitle("Interviews");
   const [apps, setApps] = useState<Application[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
