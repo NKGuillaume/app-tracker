@@ -1,7 +1,7 @@
 import type { Application } from "../api/client";
 import { formatDate } from "../format";
 import { gmailThreadUrl } from "../gmail";
-import { relativeDay } from "../interviews";
+import { INTERVIEW_TYPE_LABELS, relativeDay } from "../interviews";
 
 export interface PrepState {
   loading: boolean;
@@ -11,6 +11,8 @@ export interface PrepState {
 interface InterviewCardProps {
   app: Application;
   userEmail: string;
+  /* Name the type on the card where the section heading doesn't. */
+  showType: boolean;
   open: boolean;
   state: PrepState | undefined;
   onToggle: () => void;
@@ -21,6 +23,7 @@ interface InterviewCardProps {
 export function InterviewCard({
   app,
   userEmail,
+  showType,
   open,
   state,
   onToggle,
@@ -47,6 +50,9 @@ export function InterviewCard({
       <p className="interview-card__role">
         {app.job_title ?? "Role not set"}
         {app.team && <span> &middot; {app.team}</span>}
+        {showType && app.interview_type && app.interview_type !== "other" && (
+          <span> &middot; {INTERVIEW_TYPE_LABELS[app.interview_type]}</span>
+        )}
       </p>
 
       <div className="interview-card__actions">

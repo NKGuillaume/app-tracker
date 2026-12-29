@@ -37,14 +37,18 @@ describe("groupInterviews", () => {
   const app = (id: string, fields: Partial<Application>) =>
     ({ id, updated_at: "2026-11-01", ...fields }) as Application;
 
-  it("puts the soonest deadline first and passed deadlines last", () => {
-    const [group] = groupInterviews([
+  it("puts everything still ahead first, soonest first, whatever its type", () => {
+    const groups = groupInterviews([
       app("passed", { interview_type: "phone_screen", interview_deadline: "2026-11-10" }),
       app("undated", { interview_type: "phone_screen" }),
       app("later", { interview_type: "phone_screen", interview_deadline: "2026-11-30" }),
-      app("soon", { interview_type: "phone_screen", interview_deadline: "2026-11-16" }),
+      app("soon", { interview_type: "final_round", interview_deadline: "2026-11-16" }),
+      app("today", { interview_type: null, interview_deadline: "2026-11-15" }),
     ]);
-    expect(group.items.map((a) => a.id)).toEqual(["soon", "later", "undated", "passed"]);
+    expect(groups.map((g) => [g.title, g.items.map((a) => a.id)])).toEqual([
+      ["Coming up", ["today", "soon", "later"]],
+      ["Phone screens", ["undated", "passed"]],
+    ]);
   });
 
   it("collects unclassified rows under Other and omits empty sections", () => {

@@ -114,6 +114,7 @@ export function Interviews({ user, onLoggedOut }: InterviewsProps) {
                   key={app.id}
                   app={app}
                   userEmail={user.email}
+                  showType={section.upcoming}
                   open={expanded.has(app.id)}
                   state={prep[app.id]}
                   onToggle={() => toggle(app)}
@@ -134,7 +135,7 @@ export function Interviews({ user, onLoggedOut }: InterviewsProps) {
       <main>
         <div className="page-intro">
           <h1>Interviews</h1>
-          <p>Grouped by interview type, with prep tips drawn from each invitation email.</p>
+          <p>What is due next comes first. Each one has prep tips drawn from its invitation email.</p>
         </div>
         {body}
       </main>
