@@ -1266,6 +1266,12 @@ a.btn:hover {
   color: var(--text-muted);
 }
 
+.prep__waiting {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+}
+
 .prep__skeleton {
   margin-top: 0.6rem;
 }

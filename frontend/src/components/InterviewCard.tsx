@@ -63,7 +63,7 @@ export function InterviewCard({
           aria-controls={panelId}
           onClick={onToggle}
         >
-          {open ? "Hide prep tips" : "Prep tips"}
+          {open ? "Hide prep tips" : "Show prep tips"}
         </button>
         <button type="button" className="btn btn--ghost" onClick={onEdit}>
           Edit
@@ -98,8 +98,10 @@ function PrepBody({
 }) {
   if (state?.loading) {
     return (
-      <div aria-busy="true" aria-live="polite">
-        <span className="visually-hidden">Generating prep tips</span>
+      <div aria-busy="true">
+        <p className="prep__waiting" role="status">
+          Reading the invitation and writing tips. This can take a few seconds.
+        </p>
         {[90, 75, 82, 60].map((w, i) => (
           <span key={i} className="skeleton prep__skeleton" style={{ width: `${w}%` }} />
         ))}
@@ -170,7 +172,7 @@ function PrepBody({
           . Check details against the email.
         </span>
         <button type="button" className="btn btn--ghost" onClick={onRegenerate}>
-          Regenerate
+          Write new tips
         </button>
       </div>
     </>

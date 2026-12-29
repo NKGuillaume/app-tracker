@@ -13,7 +13,9 @@ function summarize(result: SyncResult): string {
   if (result.updated_applications) parts.push(`${result.updated_applications} updated`);
   if (result.rejections) parts.push(`${result.rejections} rejected`);
   const summary = parts.length ? `Sync done: ${parts.join(", ")}` : "Sync done: nothing new";
-  return result.deferred ? `${summary}. ${result.deferred} emails left, sync again` : summary;
+  if (!result.deferred) return summary;
+  const left = result.deferred === 1 ? "1 email is" : `${result.deferred} emails are`;
+  return `${summary}. ${left} still waiting, so sync again`;
 }
 
 export function SyncButton({ onSyncComplete }: SyncButtonProps) {
@@ -50,7 +52,7 @@ export function SyncButton({ onSyncComplete }: SyncButtonProps) {
   if (error) {
     note = <span className="sync-error">{error}</span>;
   } else if (syncing) {
-    note = <span className="sync-note">Scanning Gmail, this can take a minute</span>;
+    note = <span className="sync-note">Reading your Gmail for job emails. This can take a minute.</span>;
   } else if (result) {
     note = <span className="sync-note">{result}</span>;
   } else if (lastSyncedAt) {
