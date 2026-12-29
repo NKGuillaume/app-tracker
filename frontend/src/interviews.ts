@@ -51,11 +51,19 @@ function compareInterviews(a: Application, b: Application): number {
   return b.updated_at.localeCompare(a.updated_at);
 }
 
+/* Dated and still ahead: these come first whatever their type, because the next
+   deadline is what the page is opened for. The rest stay grouped by type. */
 export function groupInterviews(apps: Application[]) {
-  return SECTIONS.map((section) => ({
-    ...section,
-    items: apps
-      .filter((app) => (app.interview_type ?? "other") === section.type)
-      .sort(compareInterviews),
-  })).filter((section) => section.items.length > 0);
+  const ahead = (app: Application) =>
+    Boolean(app.interview_deadline) && daysFromToday(app.interview_deadline!) >= 0;
+  return [
+    { title: "Coming up", upcoming: true, items: apps.filter(ahead).sort(compareInterviews) },
+    ...SECTIONS.map((section) => ({
+      title: section.title,
+      upcoming: false,
+      items: apps
+        .filter((app) => !ahead(app) && (app.interview_type ?? "other") === section.type)
+        .sort(compareInterviews),
+    })),
+  ].filter((section) => section.items.length > 0);
 }
