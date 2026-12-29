@@ -12,6 +12,7 @@
   --surface-hover: #f4f4f5;
   --border: #e4e4e7;
   --border-strong: #d4d4d8;
+  --border-field: #85858f; /* 3.7:1 on #fff: the edge is all that says "type here" */
 
   --text: #18181b;
   --text-secondary: #52525b;
@@ -59,6 +60,7 @@
     --surface-hover: #202024;
     --border: #29292e;
     --border-strong: #3a3a41;
+    --border-field: #71717a; /* 3.7:1 on #18181b */
 
     --text: #f4f4f5;
     --text-secondary: #b8b8c0;
@@ -210,7 +212,7 @@ a:hover {
 .select {
   padding: 0.45rem 0.7rem;
   border-radius: var(--radius-control);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-field);
   background: var(--surface);
   color: var(--text);
   font: inherit;
