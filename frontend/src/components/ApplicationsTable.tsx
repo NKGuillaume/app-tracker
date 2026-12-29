@@ -38,6 +38,17 @@ const COLUMNS: Column[] = [
   },
 ];
 
+/* Phones show each row as a card without column headings, so the same choices
+   are offered as a menu there. */
+const SORT_OPTIONS: { value: string; label: string }[] = [
+  { value: "-application_date", label: "Newest applied" },
+  { value: "application_date", label: "Oldest applied" },
+  { value: "-updated_at", label: "Recently updated" },
+  { value: "company", label: "Company, A to Z" },
+  { value: "job_title", label: "Job title, A to Z" },
+  { value: "status", label: "Status" },
+];
+
 interface ApplicationsTableProps {
   applications: Application[];
   total: number;
@@ -151,6 +162,18 @@ export function ApplicationsTable({
 
   return (
     <div className="table-card">
+      <label className="sort-menu">
+        <span>Sort by</span>
+        <select className="select" value={sort} onChange={(e) => onSortChange(e.target.value)}>
+          {/* A sort picked on a wider screen may not be one of the menu's own. */}
+          {!SORT_OPTIONS.some((o) => o.value === sort) && <option value={sort}>Current order</option>}
+          {SORT_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </label>
       <table className={`app-table${loading && !initialLoad ? " app-table--busy" : ""}`} aria-busy={loading}>
         <thead>
           <tr>

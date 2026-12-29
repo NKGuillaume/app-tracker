@@ -308,6 +308,10 @@ a:hover {
   overflow: hidden;
 }
 
+.sort-menu {
+  display: none;
+}
+
 .app-table {
   width: 100%;
   border-collapse: collapse;
@@ -899,13 +903,22 @@ a.btn:hover {
     font-size: 1rem;
   }
 
-  /* Each row becomes a small card: company and status, then title and date. */
+  /* Each row becomes a small card: company and status, then title and date.
+     The headings go entirely, so Tab never lands on a button nobody can see;
+     the sort menu takes over. */
   .app-table thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
+    display: none;
+  }
+
+  .sort-menu {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.6rem 1rem;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.9rem;
+    color: var(--text-secondary);
   }
 
   .app-table,
