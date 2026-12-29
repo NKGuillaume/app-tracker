@@ -68,7 +68,10 @@ export function Login({ waking = false }: { waking?: boolean }) {
           <GoogleMark />
           Sign in with Google
         </a>
-        <p className="login__fineprint">Read-only Gmail access. Edit or delete any entry.</p>
+        <p className="login__fineprint">
+          Read-only Gmail access. Emails that look job-related are sent to OpenAI, which sorts
+          them. You can edit or delete any entry.
+        </p>
         <p className="login__fineprint" role="status">
           {waking && "The server is waking up, so signing in may take up to a minute."}
         </p>
