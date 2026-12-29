@@ -977,6 +977,14 @@ a.btn:hover {
   .table-footer {
     flex-wrap: wrap;
   }
+
+  /* A fingertip covers about 44px. */
+  .btn,
+  .select,
+  .input,
+  .status-tab {
+    min-height: 44px;
+  }
 }
 
 .sync-note {
@@ -1286,6 +1294,15 @@ a.btn:hover {
     order: 3;
     flex-basis: 100%;
     margin-left: -0.7rem;
+  }
+
+  .app-nav__link,
+  .app-header__brand,
+  .interview-card__link,
+  .drawer__link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
   }
 
   .app-header__name {
