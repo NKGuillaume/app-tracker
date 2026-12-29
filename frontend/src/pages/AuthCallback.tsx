@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
+import { rememberSignedIn } from "../api/useCurrentUser";
 
 export function AuthCallback() {
   const navigate = useNavigate();
@@ -10,7 +11,10 @@ export function AuthCallback() {
     // this just confirms the session is valid before entering the app.
     api
       .me()
-      .then(() => navigate("/", { replace: true }))
+      .then(() => {
+        rememberSignedIn(true); // so "/" doesn't flash the sign-in page while it checks again
+        navigate("/", { replace: true });
+      })
       .catch(() => navigate("/", { replace: true }));
   }, [navigate]);
 
