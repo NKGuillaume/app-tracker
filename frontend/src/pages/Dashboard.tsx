@@ -7,6 +7,7 @@ import { ApplicationDetailDrawer } from "../components/ApplicationDetailDrawer";
 import { ApplicationsTable } from "../components/ApplicationsTable";
 import { SyncButton } from "../components/SyncButton";
 import { capitalize } from "../format";
+import { useTitle } from "../useTitle";
 
 // Always shown; the rest appear only when they have entries, to keep the row short.
 const CORE_STATUSES: ApplicationStatus[] = ["applied", "interview", "offer", "rejected"];
@@ -46,6 +47,7 @@ function useListParams() {
 }
 
 export function Dashboard({ user, onLoggedOut }: DashboardProps) {
+  useTitle("Applications");
   const { search, status: statusFilter, sort, page, update } = useListParams();
   const [searchInput, setSearchInput] = useState(search);
   const searchTimer = useRef<number>();
@@ -164,6 +166,10 @@ export function Dashboard({ user, onLoggedOut }: DashboardProps) {
             onChange={(e) => handleSearchInput(e.target.value)}
           />
         </div>
+
+        <p className="visually-hidden" role="status">
+          {loading || loadError ? "" : `${total} ${total === 1 ? "application" : "applications"} found`}
+        </p>
 
         {loadError ? (
           <div className="table-card">
